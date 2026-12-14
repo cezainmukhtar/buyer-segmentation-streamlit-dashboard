@@ -11,6 +11,23 @@ def load():
 
 df = load()
 
+q90 = df.total_spend.quantile(0.90)
+
+def brief_segment(r):
+    if r.total_spend >= q90:
+        return "Luxury buyers (top 10% spend)"
+    if r.client_type == "Company":
+        return "Corporate buyers"
+    if r.country != "USA":
+        return "Global buyers (non-USA)"
+    return "Domestic individuals (other)"
+
+df["brief_segment"] = df.apply(brief_segment, axis=1)
+view = st.sidebar.radio("Segment view", ["Data-driven (clustering)", "Brief (rule-based)"])
+if view.startswith("Brief"):
+    df["segment"] = df["brief_segment"]
+
+
 # ---------- sidebar filters (region -> country cascade) ----------
 st.sidebar.header("Filters")
 if st.sidebar.button("Reset filters"):
@@ -35,13 +52,16 @@ st.caption("Segments were computed offline on all 2,000 clients (K-Prototypes, k
            "Filters change which clients are counted; they do NOT re-derive the segments.")
 st.warning("Segment structure is weak (silhouette ≈ 0.07). Segments differ by purchase portfolio, "
            "not by purpose, financing, channel or demographics. Treat as descriptive.")
+if view.startswith("Brief"):
+    st.info("Rule-based view: Luxury = top 10% BY Spend, then Corporate = Company clients, "
+            "then Global = non-USA, First-time buyers can't be identified, since every client owns 3+ units." )
 
 if f.empty:
     st.info("No clients match these filters.")
     st.stop()
 st.metric("Clients in view", f"{len(f):,}")
 
-tab1, tab2, tab3, tab4 = st.tabs(["Segmentation overview", "Investor behavior", "Geographic analysis", "Segment insights"])
+tab1, tab2, tab3, tab4 , tab5 = st.tabs(["Segmentation overview", "Investor behavior", "Geographic analysis", "Segment insights", "Inventory match"])
 
 with tab1:
     cnt = f.segment.value_counts().rename_axis("segment").reset_index(name="clients")
@@ -80,7 +100,17 @@ with tab4:
     st.subheader("Medians")
     st.dataframe(f.groupby("segment")[num].median().round(2), width='stretch')
     st.subheader("Suggested use (hypotheses to test, not proven)")
-    st.markdown(
+    if not view.startswith("Brief"):
+        st.markdown(
         "- **High-volume buyers**: most units and spend; test portfolio/bundle offers.\n"
         "- **Apartment-only buyers**: no office purchases; test residential-focused campaigns.\n"
         "- **Office-mix buyers**: ~1/3 of units are offices; test commercial-inventory outreach.")
+
+with tab5:
+    inv = pd.read_csv("inventory_summary.csv")
+    st.subheader("Unsold inventory")
+    st.dataframe(inv, hide_index=True, width="stretch")
+    st.subheader("office share of purchases, by segment (%)")
+    st.dataframe(f.groupby("segment").office_share.mean().mul(100).round(1), width="stretch")
+    pct = inv.loc[inv.unit_category == "Office", "available_units"].sum() / inv.available_units.sum() * 100
+    st.caption(f"Office are{pct:.1f}% of unsoold units. Compare with each segment's office share.")
